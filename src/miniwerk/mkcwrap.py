@@ -1,5 +1,6 @@
 """Wrap mkcert calls"""
 
+import fcntl
 import logging
 import shlex
 import tempfile
@@ -17,8 +18,6 @@ async def ensure_rsa_ca(certificate: Path) -> None:
     key = certificate.with_name("rootCA-key.pem")
     if certificate.exists():
         return
-    if key.exists():
-        raise RuntimeError("The mkcert CA certificate is missing")
     certificate.parent.mkdir(mode=PRIVDIR_MODE, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=certificate.parent) as scratch:
         staged_certificate = Path(scratch) / certificate.name
@@ -39,6 +38,8 @@ async def ensure_rsa_ca(certificate: Path) -> None:
             "basicConstraints=critical,CA:TRUE,pathlen:0",
             "-addext",
             "keyUsage=critical,keyCertSign,cRLSign",
+            "-addext",
+            "subjectKeyIdentifier=hash",
             "-keyout",
             str(staged_key),
             "-out",
@@ -46,9 +47,14 @@ async def ensure_rsa_ca(certificate: Path) -> None:
         ]
         if await call_cmd(shlex.join(args)):
             raise RuntimeError("Failed to generate the mkcert CA")
-        # Publish the certificate last so mkcert cannot observe a CA without its key.
-        key.hardlink_to(staged_key)
-        certificate.hardlink_to(staged_certificate)
+        # Serialize recovery and publication across Miniwerk processes.
+        with certificate.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if certificate.exists():
+                return
+            key.unlink(missing_ok=True)
+            key.hardlink_to(staged_key)
+            certificate.hardlink_to(staged_certificate)
 
 
 async def call_mkcert_rsa(config: MWConfig, scratch: Path) -> tuple[int, list[str]]:
@@ -88,7 +94,7 @@ async def call_mkcert_rsa(config: MWConfig, scratch: Path) -> tuple[int, list[st
 
 
 async def call_mkcert(config: MWConfig) -> tuple[int, list[str]]:
-    """Run mkcert and write the certificate chain."""
+    """Run mkcert and write the chain. Returned RSA args refer to a removed staging directory."""
     config.mk_cert_dir.mkdir(parents=True, exist_ok=True)
     config.mk_cert_dir.chmod(PRIVDIR_MODE)
     if config.keytype == KeyType.RSA:

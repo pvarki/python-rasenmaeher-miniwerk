@@ -33,6 +33,7 @@ async def test_rsa_config(ktype: str, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.skipif(not shutil.which("mkcert") or not shutil.which("openssl"), reason="requires mkcert and OpenSSL")
+@pytest.mark.parametrize("default_env", ["rsa"], indirect=True)
 @pytest.mark.asyncio
 async def test_default_rsa_certificates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Generate an RSA-4096 CA and leaf, then reuse the existing CA."""
@@ -40,10 +41,13 @@ async def test_default_rsa_certificates(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setenv("CAROOT", str(tmp_path / "mkcert"))
     monkeypatch.setenv("TRUST_STORES", "system")
     config = MWConfig(domain="fixture.example.test", le_email="fixture@example.test", data_path=tmp_path, ci=False)
-    assert (await call_mkcert(config))[0] == 0
     root = config.mkcert_path / "rootCA.pem"
+    root.parent.mkdir(parents=True)
+    root.with_name("rootCA-key.pem").write_bytes(b"orphaned key")
+    assert (await call_mkcert(config))[0] == 0
     original = root.read_bytes()
     ca = x509.load_pem_x509_certificate(original)
+    assert ca.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value.digest
     leaf = x509.load_pem_x509_certificate((config.mk_cert_dir / "cert.pem").read_bytes())
     for certificate in (ca, leaf):
         key = certificate.public_key()
