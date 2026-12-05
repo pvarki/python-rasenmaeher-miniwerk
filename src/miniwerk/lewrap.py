@@ -3,7 +3,7 @@
 import logging
 from pathlib import Path
 
-from .config import MWConfig
+from .config import KeyType, MWConfig
 from .helpers import call_cmd, certs_copy
 
 LOGGER = logging.getLogger(__name__)
@@ -32,6 +32,8 @@ async def call_certbot(config: MWConfig) -> tuple[int, list[str]]:
         "--domains",
         ",".join(config.fqdns),
     ]
+    if config.keytype == KeyType.RSA:
+        args.extend(["--rsa-key-size", "4096"])
     if config.le_test:
         args.append("--staging")
 

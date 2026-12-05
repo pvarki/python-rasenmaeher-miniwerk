@@ -12,6 +12,7 @@ RUN export RESOLVED_VERSIONS=`pyenv_resolve $PYTHON_VERSIONS` \
     && pip install -U "uv==$UV_VERSION" tox \
     && apt-get update && apt-get install -y \
         mkcert \
+        openssl \
         git \
     && rm -rf /var/lib/apt/lists/* \
     && true
@@ -50,6 +51,7 @@ RUN apt-get update && apt-get install -y \
         cargo \
         jq \
         mkcert \
+        openssl \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/* \
     # githublab ssh
@@ -103,6 +105,7 @@ RUN --mount=type=ssh apt-get update && apt-get install -y \
         tini \
         jq \
         mkcert \
+        openssl \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/* \
     && chmod a+x /docker-entrypoint.sh \

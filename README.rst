@@ -6,6 +6,9 @@ Minimal KRAFTWERK amulation to be able to run a RASENMAEHER+products deployment 
 
 There are some required ENV configs check out example_env.sh for them (.env file is also supported)
 
+``MW_KEYTYPE`` defaults to ``rsa``. New Let's Encrypt and mkcert keys use
+4096-bit RSA. Set ``MW_KEYTYPE=ecdsa`` to select ECDSA.
+
 Docker
 ------
 
