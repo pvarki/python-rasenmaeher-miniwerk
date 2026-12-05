@@ -36,6 +36,10 @@ async def test_env_config(ktype: str, monkeypatch: pytest.MonkeyPatch) -> None:
         assert "--staging" in args
         assert "--key-type" in args
         assert ktype in args
+        if ktype == "rsa":
+            assert args[args.index("--rsa-key-size") + 1] == "4096"
+        else:
+            assert "--rsa-key-size" not in args
 
 
 @pytest.mark.asyncio

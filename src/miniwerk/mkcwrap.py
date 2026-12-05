@@ -1,6 +1,8 @@
 """Wrap mkcert calls"""
 
 import logging
+import shlex
+import tempfile
 from pathlib import Path
 
 from .config import KeyType, MWConfig
@@ -10,27 +12,99 @@ from .jwt import PRIVDIR_MODE
 LOGGER = logging.getLogger(__name__)
 
 
+async def ensure_rsa_ca(certificate: Path) -> None:
+    """Create mkcert's local CA with an RSA-4096 key on first use."""
+    key = certificate.with_name("rootCA-key.pem")
+    if certificate.exists():
+        return
+    if key.exists():
+        raise RuntimeError("The mkcert CA certificate is missing")
+    certificate.parent.mkdir(mode=PRIVDIR_MODE, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=certificate.parent) as scratch:
+        staged_certificate = Path(scratch) / certificate.name
+        staged_key = Path(scratch) / key.name
+        args = [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:4096",
+            "-nodes",
+            "-sha256",
+            "-days",
+            "3650",
+            "-subj",
+            "/CN=mkcert development CA",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE,pathlen:0",
+            "-addext",
+            "keyUsage=critical,keyCertSign,cRLSign",
+            "-keyout",
+            str(staged_key),
+            "-out",
+            str(staged_certificate),
+        ]
+        if await call_cmd(shlex.join(args)):
+            raise RuntimeError("Failed to generate the mkcert CA")
+        # Publish the certificate last so mkcert cannot observe a CA without its key.
+        key.hardlink_to(staged_key)
+        certificate.hardlink_to(staged_certificate)
+
+
+async def call_mkcert_rsa(config: MWConfig, scratch: Path) -> tuple[int, list[str]]:
+    """Generate an RSA-4096 leaf key and let mkcert sign its CSR."""
+    csr = scratch / "request.pem"
+    key = scratch / "privkey.pem"
+    certificate = scratch / "cert.pem"
+    args = ["--cert-file", str(certificate), "--csr", str(csr)]
+    if config.ci:
+        return 0, args
+    await ensure_rsa_ca(mkcert_ca_cert())
+    names = ",".join(f"DNS:{name}" for name in config.fqdns)
+    openssl_args = [
+        "openssl",
+        "req",
+        "-new",
+        "-newkey",
+        "rsa:4096",
+        "-nodes",
+        "-sha256",
+        "-keyout",
+        str(key),
+        "-out",
+        str(csr),
+        "-subj",
+        "/",
+        "-addext",
+        f"subjectAltName={names}",
+    ]
+    if await call_cmd(shlex.join(openssl_args)):
+        raise RuntimeError("Failed to generate the mkcert CSR")
+    retcode = await call_cmd(shlex.join(["mkcert", *args]))
+    if retcode == 0:
+        key.replace(config.mk_cert_dir / key.name)
+        certificate.replace(config.mk_cert_dir / certificate.name)
+    return retcode, args
+
+
 async def call_mkcert(config: MWConfig) -> tuple[int, list[str]]:
-    """Construct Cermkcerttbot command and call the entrypoint, returns the args for easier unit testing"""
+    """Run mkcert and write the certificate chain."""
     config.mk_cert_dir.mkdir(parents=True, exist_ok=True)
     config.mk_cert_dir.chmod(PRIVDIR_MODE)
-    args: list[str] = [
-        "--cert-file",
-        str(config.mk_cert_dir / "cert.pem"),
-        "--key-file",
-        str(config.mk_cert_dir / "privkey.pem"),
-    ]
-    if config.keytype == KeyType.ECDSA:
-        args.append("--ecdsa")
-    args.append(" ".join(config.fqdns))
-
-    if config.ci:
-        LOGGER.info("Running under CI, not actually calling mkcert")
-        return 0, args
-
-    cmd = "mkcert " + " ".join(args)
-    retcode = await call_cmd(cmd)
-    if retcode == 0:
+    if config.keytype == KeyType.RSA:
+        with tempfile.TemporaryDirectory(dir=config.mk_cert_dir) as scratch:
+            retcode, args = await call_mkcert_rsa(config, Path(scratch))
+    else:
+        args = [
+            "--cert-file",
+            str(config.mk_cert_dir / "cert.pem"),
+            "--key-file",
+            str(config.mk_cert_dir / "privkey.pem"),
+            "--ecdsa",
+            *config.fqdns,
+        ]
+        retcode = 0 if config.ci else await call_cmd(shlex.join(["mkcert", *args]))
+    if retcode == 0 and not config.ci:
         fullchain = (config.mk_cert_dir / "cert.pem").read_bytes()
         fullchain += mkcert_ca_cert().read_bytes()
         (config.mk_cert_dir / "fullchain.pem").write_bytes(fullchain)
