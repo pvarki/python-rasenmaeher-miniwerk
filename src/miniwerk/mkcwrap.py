@@ -80,7 +80,7 @@ async def call_mkcert_rsa(config: MWConfig, scratch: Path) -> tuple[int, list[st
         "-out",
         str(csr),
         "-subj",
-        "/",
+        "/O=mkcert development certificate",
         "-addext",
         f"subjectAltName={names}",
     ]

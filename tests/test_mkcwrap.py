@@ -49,6 +49,11 @@ async def test_default_rsa_certificates(tmp_path: Path, monkeypatch: pytest.Monk
     ca = x509.load_pem_x509_certificate(original)
     assert ca.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value.digest
     leaf = x509.load_pem_x509_certificate((config.mk_cert_dir / "cert.pem").read_bytes())
+    assert leaf.subject == x509.Name(
+        [x509.NameAttribute(x509.NameOID.ORGANIZATION_NAME, "mkcert development certificate")]
+    )
+    san = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert set(san.get_values_for_type(x509.DNSName)) == set(config.fqdns)
     for certificate in (ca, leaf):
         key = certificate.public_key()
         assert isinstance(key, rsa.RSAPublicKey) and key.key_size == 4096
