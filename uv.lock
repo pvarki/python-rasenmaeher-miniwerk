@@ -1234,7 +1234,7 @@ wheels = [
 
 [[package]]
 name = "miniwerk"
-version = "1.11.2+261205"
+version = "1.11.3+261206"
 source = { editable = "." }
 dependencies = [
     { name = "aiodns" },
